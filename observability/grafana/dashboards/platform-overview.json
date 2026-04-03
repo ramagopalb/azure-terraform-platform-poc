@@ -1,0 +1,221 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "platform-overview-001",
+    "title": "Platform Overview",
+    "description": "High-level health overview of the Azure platform infrastructure",
+    "tags": ["platform", "infrastructure", "aks"],
+    "timezone": "browser",
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "30s",
+    "time": {
+      "from": "now-6h",
+      "to": "now"
+    },
+    "templating": {
+      "list": [
+        {
+          "name": "cluster",
+          "type": "query",
+          "datasource": "Prometheus",
+          "query": "label_values(kube_node_info, cluster)",
+          "refresh": 2,
+          "current": {
+            "text": "All",
+            "value": "$__all"
+          },
+          "includeAll": true,
+          "multi": false
+        },
+        {
+          "name": "namespace",
+          "type": "query",
+          "datasource": "Prometheus",
+          "query": "label_values(kube_pod_info{cluster=~\"$cluster\"}, namespace)",
+          "refresh": 2,
+          "current": {
+            "text": "All",
+            "value": "$__all"
+          },
+          "includeAll": true,
+          "multi": true
+        }
+      ]
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Cluster Node Count",
+        "type": "stat",
+        "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "count(kube_node_info{cluster=~\"$cluster\"})",
+            "legendFormat": "Nodes"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "red", "value": 0 },
+                { "color": "yellow", "value": 2 },
+                { "color": "green", "value": 3 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Running Pods",
+        "type": "stat",
+        "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "sum(kube_pod_status_phase{phase=\"Running\", namespace=~\"$namespace\", cluster=~\"$cluster\"})",
+            "legendFormat": "Running"
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Failed Pods",
+        "type": "stat",
+        "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "sum(kube_pod_status_phase{phase=\"Failed\", namespace=~\"$namespace\", cluster=~\"$cluster\"})",
+            "legendFormat": "Failed"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "green", "value": 0 },
+                { "color": "red", "value": 1 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 4,
+        "title": "Cluster Availability (SLI)",
+        "type": "gauge",
+        "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "avg(sli:http_requests:availability:rate1h)",
+            "legendFormat": "Availability"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "min": 0,
+            "max": 1,
+            "unit": "percentunit",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "red", "value": 0 },
+                { "color": "yellow", "value": 0.99 },
+                { "color": "green", "value": 0.999 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 5,
+        "title": "Node CPU Utilisation",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "100 - (avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\", cluster=~\"$cluster\"}[5m])) * 100)",
+            "legendFormat": "{{ node }}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "max": 100,
+            "custom": {
+              "lineWidth": 2,
+              "fillOpacity": 15,
+              "gradientMode": "scheme"
+            }
+          }
+        }
+      },
+      {
+        "id": 6,
+        "title": "Node Memory Utilisation",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "(1 - (node_memory_MemAvailable_bytes{cluster=~\"$cluster\"} / node_memory_MemTotal_bytes{cluster=~\"$cluster\"})) * 100",
+            "legendFormat": "{{ node }}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "max": 100,
+            "custom": {
+              "lineWidth": 2,
+              "fillOpacity": 15
+            }
+          }
+        }
+      },
+      {
+        "id": 7,
+        "title": "Pod Restart Rate (15m)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "sum by (namespace, pod) (rate(kube_pod_container_status_restarts_total{namespace=~\"$namespace\", cluster=~\"$cluster\"}[15m]) * 60 * 15)",
+            "legendFormat": "{{ namespace }}/{{ pod }}"
+          }
+        ]
+      },
+      {
+        "id": 8,
+        "title": "Network Receive Bandwidth",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "sum by (node) (rate(node_network_receive_bytes_total{cluster=~\"$cluster\", device!~\"lo|veth.*|docker.*\"}[5m]))",
+            "legendFormat": "{{ node }}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "Bps"
+          }
+        }
+      }
+    ]
+  },
+  "overwrite": true,
+  "folderId": 0
+}

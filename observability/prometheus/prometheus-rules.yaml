@@ -1,0 +1,157 @@
+# =============================================================================
+# Prometheus Rules — SLO-Based Alerting
+# Multi-window, multi-burn-rate alerts following Google SRE practices
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  # Recording Rules — SLI metrics for platform services
+  # ---------------------------------------------------------------------------
+  - name: platform_sli_recording_rules
+    interval: 30s
+    rules:
+      # Request success rate (availability SLI)
+      - record: sli:http_requests:availability:rate5m
+        expr: |
+          sum(rate(http_requests_total{code!~"5.."}[5m])) by (service)
+          /
+          sum(rate(http_requests_total[5m])) by (service)
+
+      - record: sli:http_requests:availability:rate30m
+        expr: |
+          sum(rate(http_requests_total{code!~"5.."}[30m])) by (service)
+          /
+          sum(rate(http_requests_total[30m])) by (service)
+
+      - record: sli:http_requests:availability:rate1h
+        expr: |
+          sum(rate(http_requests_total{code!~"5.."}[1h])) by (service)
+          /
+          sum(rate(http_requests_total[1h])) by (service)
+
+      - record: sli:http_requests:availability:rate6h
+        expr: |
+          sum(rate(http_requests_total{code!~"5.."}[6h])) by (service)
+          /
+          sum(rate(http_requests_total[6h])) by (service)
+
+      # Latency SLI — proportion of requests under 250ms
+      - record: sli:http_requests:latency:rate5m
+        expr: |
+          sum(rate(http_request_duration_seconds_bucket{le="0.25"}[5m])) by (service)
+          /
+          sum(rate(http_request_duration_seconds_count[5m])) by (service)
+
+      # Error budget remaining (30-day window, 99.9% SLO)
+      - record: sli:error_budget:remaining
+        expr: |
+          1 - (
+            (1 - sli:http_requests:availability:rate30d)
+            /
+            (1 - 0.999)
+          )
+
+  # ---------------------------------------------------------------------------
+  # Alerting Rules — Multi-window burn-rate alerts
+  # ---------------------------------------------------------------------------
+  - name: platform_slo_burn_rate_alerts
+    rules:
+      # Page: 14.4x burn rate over 5m AND 1h (exhausts budget in ~2 hours)
+      - alert: SLOAvailabilityBurnRateCritical
+        expr: |
+          (1 - sli:http_requests:availability:rate5m) > (14.4 * (1 - 0.999))
+          and
+          (1 - sli:http_requests:availability:rate1h) > (14.4 * (1 - 0.999))
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          window: 2h
+        annotations:
+          summary: "Critical SLO burn rate for {{ $labels.service }}"
+          description: >
+            Service {{ $labels.service }} is burning error budget at 14.4x the
+            sustainable rate. At this rate the entire 30-day budget will be
+            exhausted in approximately 2 hours.
+          runbook_url: "https://wiki.internal/runbooks/slo-availability-critical"
+
+      # Page: 6x burn rate over 30m AND 6h (exhausts budget in ~5 days)
+      - alert: SLOAvailabilityBurnRateHigh
+        expr: |
+          (1 - sli:http_requests:availability:rate30m) > (6 * (1 - 0.999))
+          and
+          (1 - sli:http_requests:availability:rate6h) > (6 * (1 - 0.999))
+        for: 5m
+        labels:
+          severity: warning
+          slo: availability
+          window: 5d
+        annotations:
+          summary: "High SLO burn rate for {{ $labels.service }}"
+          description: >
+            Service {{ $labels.service }} is burning error budget at 6x the
+            sustainable rate. Budget will be exhausted in approximately 5 days
+            if this continues.
+          runbook_url: "https://wiki.internal/runbooks/slo-availability-high"
+
+      # Ticket: 1x burn rate over 6h AND 3d (budget depletion on track)
+      - alert: SLOAvailabilityBurnRateLow
+        expr: |
+          (1 - sli:http_requests:availability:rate6h) > (1 * (1 - 0.999))
+          and
+          (1 - sli:http_requests:availability:rate3d) > (1 * (1 - 0.999))
+        for: 30m
+        labels:
+          severity: info
+          slo: availability
+          window: 30d
+        annotations:
+          summary: "Elevated SLO burn for {{ $labels.service }}"
+          description: >
+            Service {{ $labels.service }} error budget is being consumed at the
+            maximum sustainable rate. Investigate before it escalates.
+
+      # Latency SLO burn rate
+      - alert: SLOLatencyBurnRateCritical
+        expr: |
+          (1 - sli:http_requests:latency:rate5m) > (14.4 * (1 - 0.999))
+        for: 2m
+        labels:
+          severity: critical
+          slo: latency
+        annotations:
+          summary: "Latency SLO critical burn for {{ $labels.service }}"
+          description: >
+            More than 1.4% of requests to {{ $labels.service }} are exceeding
+            the 250ms latency threshold over the last 5 minutes.
+
+  # ---------------------------------------------------------------------------
+  # Platform Infrastructure Alerts
+  # ---------------------------------------------------------------------------
+  - name: platform_infrastructure_alerts
+    rules:
+      - alert: AKSNodeNotReady
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AKS node {{ $labels.node }} is NotReady"
+          description: "Node {{ $labels.node }} has been in NotReady state for over 5 minutes."
+
+      - alert: AKSPodCrashLooping
+        expr: rate(kube_pod_container_status_restarts_total[15m]) * 60 * 15 > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is crash-looping"
+          description: "Pod has restarted more than 5 times in the last 15 minutes."
+
+      - alert: PersistentVolumeFillingUp
+        expr: kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PV {{ $labels.persistentvolumeclaim }} is over 85% full"
